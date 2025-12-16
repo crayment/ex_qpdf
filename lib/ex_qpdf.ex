@@ -131,12 +131,14 @@ defmodule ExQPDF do
         args = build_args_with_password(["--json", "--json-key=pages", path], password)
 
         case System.cmd("qpdf", args, stderr_to_stdout: true) do
-          {output, 0} ->
+          {output, exit_code} when exit_code in [0, 3] ->
+            # Exit code 0 = success, exit code 3 = success with warnings
+            # When warnings exist, output contains both warnings and JSON
             info = %{
               password_required: false
             }
 
-            case Jason.decode(output) do
+            case extract_json(output) do
               {:ok, json} ->
                 page_count = json["pages"] |> length()
                 {:ok, Map.put(info, :page_count, page_count)}
@@ -193,7 +195,8 @@ defmodule ExQPDF do
         args = build_args_with_password(["--check", path], password)
 
         case System.cmd("qpdf", args, stderr_to_stdout: true) do
-          {_, 0} ->
+          {_, exit_code} when exit_code in [0, 3] ->
+            # Exit code 0 = success, exit code 3 = success with warnings
             {:ok, %ExQPDF.Handle{path: path, password: password}}
 
           {output, 2} ->
@@ -243,8 +246,9 @@ defmodule ExQPDF do
         args = build_args_with_password(["--json", path], password)
 
         case System.cmd("qpdf", args, stderr_to_stdout: true) do
-          {output, 0} ->
-            case Jason.decode(output) do
+          {output, exit_code} when exit_code in [0, 3] ->
+            # Exit code 0 = success, exit code 3 = success with warnings
+            case extract_json(output) do
               {:ok, json} ->
                 # Extract metadata from JSON
                 metadata = extract_metadata(json)
@@ -271,6 +275,44 @@ defmodule ExQPDF do
   end
 
   # Private helpers
+
+  # Extracts JSON from qpdf output that may contain warning text before and after the JSON.
+  # When qpdf outputs warnings (exit code 3), they appear before the JSON content,
+  # and a "qpdf: operation succeeded with warnings" message appears after it.
+  defp extract_json(output) do
+    # Find the start of JSON (first '{' character)
+    case :binary.match(output, "{") do
+      {start_pos, _} ->
+        # Find the last '}' character (end of JSON)
+        rest = binary_part(output, start_pos, byte_size(output) - start_pos)
+
+        case find_last_brace(rest) do
+          {:ok, end_pos} ->
+            json_str = binary_part(rest, 0, end_pos + 1)
+            Jason.decode(json_str)
+
+          :error ->
+            {:error, "No closing brace found in JSON"}
+        end
+
+      :nomatch ->
+        {:error, "No JSON found in output"}
+    end
+  end
+
+  # Finds the position of the last '}' in a binary string
+  defp find_last_brace(binary) do
+    find_last_brace(binary, byte_size(binary) - 1)
+  end
+
+  defp find_last_brace(_binary, pos) when pos < 0, do: :error
+
+  defp find_last_brace(binary, pos) do
+    case binary_part(binary, pos, 1) do
+      "}" -> {:ok, pos}
+      _ -> find_last_brace(binary, pos - 1)
+    end
+  end
 
   defp build_args_with_password(args, nil), do: args
 
