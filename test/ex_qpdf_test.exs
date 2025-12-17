@@ -7,6 +7,8 @@ defmodule ExQPDFTest do
   @open_pdf Path.join(@samples_dir, "example.pdf")
   @encrypted_pdf Path.join(@samples_dir, "password_required.pdf")
   @locked_pdf Path.join(@samples_dir, "locked.pdf")
+  # PDF with cross-reference stream warnings (qpdf returns exit code 3)
+  @xref_warnings_pdf Path.join(@samples_dir, "xref_warnings.pdf")
 
   # Mocked tests for edge cases and error handling
   describe "password_required?/1 (mocked tests)" do
@@ -39,6 +41,12 @@ defmodule ExQPDFTest do
     test "returns false for PDF with only owner password" do
       assert {:ok, false} = ExQPDF.password_required?(@locked_pdf)
     end
+
+    test "returns false for PDF with xref stream warnings" do
+      # This PDF has cross-reference stream warnings but is still readable
+      # qpdf returns exit code 3 (success with warnings)
+      assert {:ok, false} = ExQPDF.password_required?(@xref_warnings_pdf)
+    end
   end
 
   describe "info/1 (with real files)" do
@@ -70,6 +78,16 @@ defmodule ExQPDFTest do
       assert is_integer(info.page_count)
       assert info.page_count > 0
     end
+
+    test "gets info for PDF with xref stream warnings" do
+      # This PDF has stream length warnings but is still readable
+      # qpdf returns exit code 3 (success with warnings) and outputs
+      # warning text before the JSON and status text after
+      assert {:ok, info} = ExQPDF.info(@xref_warnings_pdf)
+      assert info.password_required == false
+      assert is_integer(info.page_count)
+      assert info.page_count == 1
+    end
   end
 
   describe "open/2 (with real files)" do
@@ -95,6 +113,14 @@ defmodule ExQPDFTest do
       assert {:ok, handle} = ExQPDF.open(@encrypted_pdf, password: password)
       assert handle.path == @encrypted_pdf
       assert handle.password == password
+    end
+
+    test "successfully opens PDF with xref stream warnings" do
+      # This PDF has cross-reference stream warnings but is still readable
+      # qpdf returns exit code 3 (success with warnings)
+      assert {:ok, handle} = ExQPDF.open(@xref_warnings_pdf)
+      assert handle.path == @xref_warnings_pdf
+      assert handle.password == nil
     end
   end
 
@@ -139,6 +165,21 @@ defmodule ExQPDFTest do
 
       # For encrypted PDFs
       assert metadata.encrypted == true
+
+      # Document metadata structure should be present
+      assert is_map(metadata)
+    end
+
+    test "extracts metadata from PDF with xref stream warnings" do
+      # This PDF has stream length warnings but is still readable
+      # qpdf returns exit code 3 (success with warnings) and outputs
+      # warning text before the JSON and status text after
+      assert {:ok, metadata} = ExQPDF.metadata(@xref_warnings_pdf)
+
+      # Basic PDF information
+      assert metadata.password_required == false
+      assert metadata.page_count == 1
+      assert is_binary(metadata.version)
 
       # Document metadata structure should be present
       assert is_map(metadata)
